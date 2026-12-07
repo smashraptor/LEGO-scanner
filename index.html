@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LEGO Inventory Scanner</title><link rel="manifest" href="manifest.json">
+<style>
+*{box-sizing:border-box}body{font:16px system-ui,sans-serif;margin:0;background:#f4f4f4;color:#222}
+header{background:#d01012;color:#fff;padding:10px 14px;display:flex;gap:8px;align-items:center;position:sticky;top:0;z-index:5}
+header b{flex:1}header button{width:auto;margin:0;padding:8px 12px;background:#fff;color:#d01012;font-weight:600}
+nav{display:flex;background:#fff}nav button{flex:1;margin:0;border-radius:0;background:#fff;color:#555;border:0;border-bottom:3px solid transparent}
+nav button.on{color:#d01012;border-color:#d01012;font-weight:700}
+main{padding:12px;max-width:900px;margin:auto}.card{background:#fff;border-radius:10px;padding:12px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
+label{display:block;font-size:13px;color:#555;margin:12px 0 4px}
+input,select,button{width:100%;font-size:16px;padding:12px;border:1px solid #bbb;border-radius:8px;background:#fff}
+button{background:#d01012;color:#fff;border:0;margin-top:8px}button.alt{background:#555}button.ghost{background:#eee;color:#222}
+.row{display:flex;gap:8px}.row>*{flex:1}.hide{display:none!important}
+.seg{display:flex;flex-wrap:wrap;gap:6px}.seg button{width:auto;flex:1 0 40%;margin:0;background:#eee;color:#222}.seg button.on{background:#d01012;color:#fff}
+.step{display:flex;gap:8px;align-items:center}.step button{width:64px;margin:0;font-size:24px}.step span{flex:1;text-align:center;font-size:28px;font-weight:700}
+.tog{background:#eee;color:#222}.tog.on{background:#2a9d4a;color:#fff}
+#modal{position:fixed;inset:0;background:#0008;display:flex;align-items:flex-end;justify-content:center;z-index:10}
+#sheet{background:#fff;width:100%;max-width:560px;border-radius:16px 16px 0 0;padding:16px;max-height:92vh;overflow:auto}
+#reader{width:100%;min-height:200px;background:#000;border-radius:10px;overflow:hidden}
+.tbl{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:6px 8px;border-top:1px solid #eee;white-space:nowrap;text-align:left}
+th{cursor:pointer;background:#fafafa;position:sticky;top:0}.muted{color:#888;font-size:13px}
+</style></head><body>
+<header><b>🧱 LEGO Scanner</b><button id="sync" class="hide">Sync</button></header>
+<div id="setup" class="card" style="margin:12px">
+  <b>Setup (once per device)</b>
+  <label>Google OAuth Client ID</label><input id="cid" placeholder="xxxx.apps.googleusercontent.com">
+  <label>Google Sheet ID (from its URL)</label><input id="sid">
+  <button id="login">Sign in with Google</button>
+</div>
+<div id="app" class="hide">
+<nav><button id="t1" class="on">📷 Scan</button><button id="t2">📚 Collection</button></nav>
+<main>
+ <section id="v1"><div class="card">
+   <div id="reader"></div>
+   <div class="row"><button id="camBtn" class="alt">Start camera</button></div>
+   <label>Barcode not reading? Type set # (printed on box)</label>
+   <div class="row"><input id="manual" inputmode="numeric" placeholder="e.g. 75192"><button id="manualGo" style="flex:0 0 90px;margin:0">Add</button></div>
+   <div id="pend" class="muted" style="margin-top:10px"></div>
+ </div></section>
+ <section id="v2" class="hide"><div class="card">
+   <div class="row"><input id="q" placeholder="Search name / set #…"><select id="fs"><option value="">All statuses</option></select></div>
+   <div class="row"><button id="csv" class="ghost">⬇ Export CSV</button></div>
+   <div id="tot" class="muted" style="margin:8px 0"></div>
+   <div class="tbl"><table id="tbl"></table></div>
+ </div></section>
+</main></div>
+<div id="modal" class="hide"><div id="sheet">
+  <b id="mt">Scanned</b> <span id="mb" class="muted"></span>
+  <label>Set #</label><input id="mset" inputmode="numeric" placeholder="auto-detected after sync; type to override">
+  <div id="mf"></div>
+  <div class="row"><button id="retry" class="ghost">↩ Retry</button><button id="add">✔ Add</button></div>
+</div></div>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),API='https://sheets.googleapis.com/v4/spreadsheets/';
+const AUTO=['Added','Set #','Barcode','Name','Year','Pieces','Minifigs','Avg Sold 6mo New','Avg Sold 6mo Used'];
+let token,tc,cfg=[],heads=[],qr,cur={},getters={},data=[],sortCol=null,sortDir=1;
+const load=(k,d)=>{try{return JSON.parse(localStorage[k])}catch(e){return d}};
+let pending=load('pending',[]),last=load('last',{});
+$('cid').value=localStorage.cid||'';$('sid').value=localStorage.sid||'';
+if(location.hash){const p=new URLSearchParams(location.hash.slice(1));p.get('cid')&&($('cid').value=p.get('cid'));p.get('sid')&&($('sid').value=p.get('sid'))}
+$('login').onclick=()=>{localStorage.cid=$('cid').value.trim();localStorage.sid=$('sid').value.trim();
+ tc=google.accounts.oauth2.initTokenClient({client_id:localStorage.cid,scope:'https://www.googleapis.com/auth/spreadsheets',
+  callback:async r=>{if(r.error)return alert(r.error);token=r.access_token;await init()}});tc.requestAccessToken()};
+async function g(path,opt={},retry=true){
+ const r=await fetch(API+localStorage.sid+path,{...opt,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});
+ if(r.status===401&&retry){await new Promise(ok=>{tc.callback=x=>{token=x.access_token;ok()};tc.requestAccessToken({prompt:''})});return g(path,opt,false)}
+ if(!r.ok)throw new Error((await r.json()).error?.message||r.status);return r.json()}
+async function init(){
+ $('setup').classList.add('hide');$('app').classList.remove('hide');$('sync').classList.remove('hide');
+ const c=await g('/values/Config!A2:D100');
+ cfg=(c.values||[]).filter(r=>r[0]).map(r=>({name:r[0],type:(r[1]||'text').toLowerCase(),opts:(r[2]||'').split(',').map(s=>s.trim()).filter(Boolean),def:r[3]||''}));
+ const h=await g('/values/Inventory!1:1');heads=h.values?h.values[0]:AUTO.slice();
+ const miss=cfg.map(f=>f.name).filter(n=>!heads.includes(n));
+ if(miss.length||!h.values){heads=heads.concat(miss);await g('/values/Inventory!A1?valueInputOption=RAW',{method:'PUT',body:JSON.stringify({values:[heads]})})}
+ cfg.forEach(f=>{const o=$('fs');});
+ const st=cfg.find(f=>f.name==='Status');if(st)st.opts.forEach(o=>$('fs').add(new Option(o)));
+ pendUI();await pull();startCam()}
+// ---- tabs
+$('t1').onclick=()=>tab(1);$('t2').onclick=()=>tab(2);
+function tab(n){$('v1').classList.toggle('hide',n!=1);$('v2').classList.toggle('hide',n!=2);$('t1').classList.toggle('on',n==1);$('t2').classList.toggle('on',n==2);
+ if(n==2&&qr)try{qr.pause(true)}catch(e){} ;if(n==1&&qr&&$('modal').classList.contains('hide'))try{qr.resume()}catch(e){}}
+// ---- camera
+$('camBtn').onclick=startCam;
+async function startCam(){
+ try{if(!qr)qr=new Html5Qrcode('reader',{formatsToSupport:[Html5QrcodeSupportedFormats.EAN_13,Html5QrcodeSupportedFormats.UPC_A,Html5QrcodeSupportedFormats.EAN_8]});
+  await qr.start({facingMode:'environment'},{fps:10,qrbox:{width:280,height:120}},onScan);$('camBtn').classList.add('hide')}
+ catch(e){$('camBtn').classList.remove('hide');if(!/already|running/i.test(e))alert('Camera: '+e)}}
+function onScan(code){try{qr.pause(true)}catch(e){}navigator.vibrate&&navigator.vibrate(80);openModal(code,'')}
+$('manualGo').onclick=()=>{const v=$('manual').value.trim();if(!v)return;try{qr&&qr.pause(true)}catch(e){}openModal('',v);$('manual').value=''};
+// ---- popup
+function openModal(bc,set){
+ cur={bc,set};$('mb').textContent=bc?'Barcode '+bc:'';$('mset').value=set;$('mf').innerHTML='';getters={};
+ cfg.forEach(f=>{
+  const v0=last[f.name]!==undefined?last[f.name]:f.def;const box=document.createElement('div');
+  box.innerHTML='<label>'+f.name+'</label>';let val=v0;const body=document.createElement('div');
+  if(f.type==='number'){val=+v0||1;body.className='step';
+   body.innerHTML='<button class="ghost">−</button><span>'+val+'</span><button class="ghost">+</button>';
+   const[b1,sp,b2]=body.children;b1.onclick=()=>{val=Math.max(0,val-1);sp.textContent=val};b2.onclick=()=>{val++;sp.textContent=val}}
+  else if(f.type==='select'&&f.opts.length<=6){body.className='seg';f.opts.forEach(o=>{const b=document.createElement('button');b.textContent=o;
+   if(o===val)b.classList.add('on');b.onclick=()=>{val=o;[...body.children].forEach(x=>x.classList.toggle('on',x===b))};body.append(b)})}
+  else if(f.type==='select'){const s=document.createElement('select');f.opts.forEach(o=>s.add(new Option(o)));s.value=val;s.onchange=()=>val=s.value;body.append(s)}
+  else if(f.type==='toggle'){const b=document.createElement('button');const set=()=>{b.textContent=val==='Yes'?'Yes ✔':'No';b.className='tog'+(val==='Yes'?' on':'')};
+   set();b.onclick=()=>{val=val==='Yes'?'No':'Yes';set()};body.append(b)}
+  else{const i=document.createElement('input');i.type=f.type==='date'?'date':'text';i.value=val||'';i.oninput=()=>val=i.value;body.append(i)}
+  box.append(body);$('mf').append(box);getters[f.name]=()=>val});
+ $('modal').classList.remove('hide')}
+function closeModal(){$('modal').classList.add('hide');try{qr&&qr.resume()}catch(e){}}
+$('retry').onclick=closeModal;
+$('add').onclick=()=>{
+ const set=$('mset').value.trim();if(!set&&!cur.bc)return alert('Need a Set # or barcode');
+ const row={'Added':new Date().toISOString().slice(0,16).replace('T',' '),'Set #':set,'Barcode':cur.bc};
+ cfg.forEach(f=>{row[f.name]=getters[f.name]();last[f.name]=row[f.name]});
+ pending.push(row);localStorage.pending=JSON.stringify(pending);localStorage.last=JSON.stringify(last);pendUI();closeModal()};
+function pendUI(){$('pend').textContent=pending.length?pending.length+' scan(s) waiting – press Sync when done':'No unsynced scans';
+ $('sync').textContent='Sync'+(pending.length?' ('+pending.length+')':'')}
+// ---- sync = push pending, then pull collection
+$('sync').onclick=async()=>{const b=$('sync');b.textContent='Syncing…';
+ try{if(pending.length){await g('/values/Inventory!A1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS',
+   {method:'POST',body:JSON.stringify({values:pending.map(r=>heads.map(h=>r[h]??''))})});pending=[];localStorage.pending='[]';
+   await new Promise(r=>setTimeout(r,8000))}
+  await pull()}catch(e){alert('Sync error: '+e.message)}pendUI()};
+async function pull(){const d=await g('/values/Inventory!A1:ZZ5000');const v=d.values||[];heads=v[0]||heads;
+ data=v.slice(1).map(r=>{const o={};heads.forEach((h,i)=>o[h]=r[i]??'');return o});render()}
+// ---- collection view
+const HIDE=['Added','Barcode'];
+$('q').oninput=render;$('fs').onchange=render;
+function num(x){const n=parseFloat(x);return isNaN(n)?0:n}
+function render(){
+ const q=$('q').value.toLowerCase(),fs=$('fs').value;
+ let rows=data.filter(r=>(!fs||r['Status']===fs)&&(!q||(r['Name']+' '+r['Set #']+' '+(r['Location']||'')+' '+(r['Notes']||'')).toLowerCase().includes(q)));
+ if(sortCol)rows.sort((a,b)=>{const x=a[sortCol],y=b[sortCol],nx=parseFloat(x),ny=parseFloat(y);return(isNaN(nx)||isNaN(ny)?String(x).localeCompare(y):nx-ny)*sortDir});
+ const cols=heads.filter(h=>!HIDE.includes(h));
+ $('tbl').innerHTML='<tr>'+cols.map(c=>'<th data-c="'+c+'">'+c+(sortCol===c?(sortDir>0?' ▲':' ▼'):'')+'</th>').join('')+'</tr>'+
+  rows.map(r=>'<tr>'+cols.map(c=>'<td>'+esc(r[c])+'</td>').join('')+'</tr>').join('');
+ $('tbl').querySelectorAll('th').forEach(t=>t.onclick=()=>{const c=t.dataset.c;sortDir=sortCol===c?-sortDir:1;sortCol=c;render()});
+ let qty=0,pcs=0,val=0;rows.forEach(r=>{const n=r['Qty']===''?1:num(r['Qty']);qty+=n;pcs+=n*num(r['Pieces']);
+  val+=n*num(/^new/i.test(r['Status']||'new')?r['Avg Sold 6mo New']:r['Avg Sold 6mo Used'])});
+ $('tot').textContent=rows.length+' entries · '+qty+' sets · '+pcs.toLocaleString()+' pieces · est. value $'+val.toLocaleString(undefined,{maximumFractionDigits:0})+' (new price for sealed, used price otherwise)';
+ window._rows=rows;window._cols=cols}
+function esc(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+$('csv').onclick=()=>{const f=x=>'"'+String(x).replace(/"/g,'""')+'"';
+ const t=[heads.map(f).join(',')].concat(data.map(r=>heads.map(h=>f(r[h])).join(','))).join('\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/csv'}));a.download='lego-collection.csv';a.click()};
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
