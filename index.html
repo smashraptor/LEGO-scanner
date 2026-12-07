@@ -138,8 +138,8 @@ function render(){
   rows.map(r=>'<tr>'+cols.map(c=>'<td>'+esc(r[c])+'</td>').join('')+'</tr>').join('');
  $('tbl').querySelectorAll('th').forEach(t=>t.onclick=()=>{const c=t.dataset.c;sortDir=sortCol===c?-sortDir:1;sortCol=c;render()});
  let qty=0,pcs=0,val=0;rows.forEach(r=>{const n=r['Qty']===''?1:num(r['Qty']);qty+=n;pcs+=n*num(r['Pieces']);
-  val+=n*num(/^new/i.test(r['Status']||'new')?r['Avg Sold 6mo New']:r['Avg Sold 6mo Used'])});
- $('tot').textContent=rows.length+' entries · '+qty+' sets · '+pcs.toLocaleString()+' pieces · est. value $'+val.toLocaleString(undefined,{maximumFractionDigits:0})+' (new price for sealed, used price otherwise)';
+  val+=num(r['My value'])*n});
+ $('tot').textContent=rows.length+' entries · '+qty+' sets · '+pcs.toLocaleString()+' pieces · est. value $'+val.toLocaleString(undefined,{maximumFractionDigits:0})+' (from the My value column)';
  window._rows=rows;window._cols=cols}
 function esc(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
 $('csv').onclick=()=>{const f=x=>'"'+String(x).replace(/"/g,'""')+'"';

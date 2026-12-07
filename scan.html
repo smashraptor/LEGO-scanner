@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quick LEGO Scan</title>
+<style>
+*{box-sizing:border-box}body{font:16px system-ui,sans-serif;margin:0;background:#f4f4f4;color:#222}
+header{background:#d01012;color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center}
+main{padding:12px;max-width:560px;margin:auto}.card{background:#fff;border-radius:10px;padding:12px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
+input,button{width:100%;font-size:16px;padding:12px;border:1px solid #bbb;border-radius:8px;background:#fff}
+button{background:#d01012;color:#fff;border:0;margin-top:8px}button.ghost{background:#eee;color:#222}button.alt{background:#555}
+.row{display:flex;gap:8px}.row>*{flex:1}.hide{display:none!important}
+#reader{width:100%;min-height:200px;background:#000;border-radius:10px;overflow:hidden}
+.seg{display:flex;flex-wrap:wrap;gap:6px}.seg button{width:auto;flex:1 0 40%;margin:0;background:#eee;color:#222}.seg button.on{background:#d01012;color:#fff}
+.step{display:flex;gap:8px;align-items:center}.step button{width:64px;margin:0;font-size:24px}.step span{flex:1;text-align:center;font-size:28px;font-weight:700}
+#modal{position:fixed;inset:0;background:#0008;display:flex;align-items:flex-end;justify-content:center;z-index:10}
+#sheet{background:#fff;width:100%;max-width:560px;border-radius:16px 16px 0 0;padding:16px}
+label{display:block;font-size:13px;color:#555;margin:12px 0 4px}table{width:100%;font-size:14px;border-collapse:collapse}td{padding:6px 4px;border-top:1px solid #eee}
+td button{width:auto;margin:0;padding:4px 10px;background:#eee;color:#222}.muted{color:#888;font-size:13px}
+</style></head><body>
+<header><b>🧱 Quick Scan</b><span id="count"></span></header>
+<main>
+ <div class="card">
+  <div id="reader"></div>
+  <button id="cam" class="alt">Start camera</button>
+  <label>Barcode not reading? Type it</label>
+  <div class="row"><input id="manual" inputmode="numeric" placeholder="barcode digits"><button id="mgo" style="flex:0 0 90px;margin:0">Add</button></div>
+ </div>
+ <div class="card">
+  <div class="row"><button id="csv">⬇ Download CSV</button><button id="copy" class="ghost">Copy CSV</button></div>
+  <div class="muted" style="margin-top:8px">Saved on this device automatically. Download before clearing browser data.</div>
+  <table id="list"></table>
+  <button id="clear" class="ghost">Clear all…</button>
+ </div>
+</main>
+<div id="modal" class="hide"><div id="sheet">
+  <b>Scanned</b> <span id="bc" class="muted"></span> <span id="dup" class="muted"></span>
+  <label>Qty</label><div class="step"><button class="ghost" id="m">−</button><span id="q">1</span><button class="ghost" id="p">+</button></div>
+  <label>Status</label><div class="seg" id="st"></div>
+  <div class="row" style="margin-top:12px"><button id="retry" class="ghost">↩ Retry</button><button id="add">✔ Add</button></div>
+</div></div>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+const STATUSES=['New (sealed)','Open box','Partial','Parts only','Built'];   // edit this list to change the buttons
+const $=id=>document.getElementById(id),load=(k,d)=>{try{return JSON.parse(localStorage[k])}catch(e){return d}};
+let rows=load('qs_rows',[]),last=load('qs_last',{qty:1,status:STATUSES[0]}),qty=1,status=STATUSES[0],code='',qr;
+function save(){localStorage.qs_rows=JSON.stringify(rows);localStorage.qs_last=JSON.stringify(last)}
+function draw(){const n=rows.reduce((a,r)=>a+r.qty,0);$('count').textContent=rows.length+' entries · '+n+' sets';
+ $('list').innerHTML=rows.slice().reverse().slice(0,50).map((r,i)=>'<tr><td>'+r.barcode+'</td><td>×'+r.qty+'</td><td>'+r.status+'</td><td><button data-i="'+(rows.length-1-i)+'">✕</button></td></tr>').join('');
+ $('list').querySelectorAll('button').forEach(b=>b.onclick=()=>{rows.splice(+b.dataset.i,1);save();draw()})}
+function open(c){code=c;try{qr&&qr.pause(true)}catch(e){}navigator.vibrate&&navigator.vibrate(80);
+ qty=last.qty;status=last.status;$('bc').textContent=c;$('q').textContent=qty;
+ const d=rows.filter(r=>r.barcode===c).reduce((a,r)=>a+r.qty,0);$('dup').textContent=d?'· already logged ×'+d:'';
+ $('st').innerHTML='';STATUSES.forEach(s=>{const b=document.createElement('button');b.textContent=s;b.className=s===status?'on':'';
+  b.onclick=()=>{status=s;[...$('st').children].forEach(x=>x.classList.toggle('on',x===b))};$('st').append(b)});
+ $('modal').classList.remove('hide')}
+function close(){$('modal').classList.add('hide');try{qr&&qr.resume()}catch(e){}}
+$('m').onclick=()=>{qty=Math.max(1,qty-1);$('q').textContent=qty};$('p').onclick=()=>{qty++;$('q').textContent=qty};
+$('retry').onclick=close;
+$('add').onclick=()=>{rows.push({barcode:code,qty,status,time:new Date().toISOString().slice(0,16).replace('T',' ')});last={qty,status};save();draw();close()};
+$('mgo').onclick=()=>{const v=$('manual').value.trim();if(v){open(v);$('manual').value=''}};
+$('cam').onclick=start;
+async function start(){try{if(!qr)qr=new Html5Qrcode('reader',{formatsToSupport:[Html5QrcodeSupportedFormats.EAN_13,Html5QrcodeSupportedFormats.UPC_A,Html5QrcodeSupportedFormats.EAN_8]});
+ await qr.start({facingMode:'environment'},{fps:10,qrbox:{width:280,height:120}},open);$('cam').classList.add('hide')}
+ catch(e){$('cam').classList.remove('hide');alert('Camera: '+e)}}
+function csv(){const f=x=>'"'+String(x).replace(/"/g,'""')+'"';
+ return ['Barcode,Qty,Status,Scanned'].concat(rows.map(r=>[r.barcode,r.qty,r.status,r.time].map(f).join(','))).join('\n')}
+$('csv').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv()],{type:'text/csv'}));
+ a.download='lego-scans-'+new Date().toISOString().slice(0,10)+'.csv';a.click()};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(csv());alert('Copied')}catch(e){prompt('Copy:',csv())}};
+$('clear').onclick=()=>{if(rows.length&&confirm('Delete all '+rows.length+' entries? Download the CSV first.')){rows=[];save();draw()}};
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+draw();start();
+</script></body></html>
