@@ -75,8 +75,16 @@ $('cfg').onclick=()=>{const u=prompt('Apps Script web app URL (ends in /exec):',
  const t=prompt('Token (same as SCAN_TOKEN in the script):',localStorage.qs_tok||'');if(t!==null)localStorage.qs_tok=t.trim()};
 $('sync').onclick=async()=>{if(!localStorage.qs_url||!localStorage.qs_tok){$('cfg').onclick();if(!localStorage.qs_url||!localStorage.qs_tok)return}
  const todo=rows.filter(r=>!r.synced);if(!todo.length)return alert('Nothing new to sync');$('sync').textContent='Syncing…';
- try{const r=await fetch(localStorage.qs_url,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({token:localStorage.qs_tok,rows:todo})});
-  const j=await r.json();if(!j.ok)throw new Error(j.error);const ok=new Set(j.ids);rows.forEach(x=>{if(ok.has(x.id))x.synced=true});save();draw();alert('Synced '+j.added+' new row(s) to the Sheet')}
+ let added=0;
+ try{for(let i=0;i<todo.length;i+=8){const j=await jsonp(todo.slice(i,i+8));if(!j.ok)throw new Error(j.error);
+   added+=j.added;const ok=new Set(j.ids);rows.forEach(x=>{if(ok.has(x.id))x.synced=true});save();draw()}
+  alert('Synced '+added+' new row(s) to the Sheet')}
  catch(e){draw();alert('Sync failed: '+e.message+'\nYour scans are still saved on this phone.')}};
+function jsonp(chunk){return new Promise((res,rej)=>{const cb='cb'+Date.now()+Math.floor(Math.random()*1e6),sc=document.createElement('script');
+ const done=()=>{clearTimeout(t);delete window[cb];sc.remove()};const t=setTimeout(()=>{done();rej(new Error('timed out - check the URL and that access is "Anyone"'))},30000);
+ window[cb]=r=>{done();res(r)};sc.onerror=()=>{done();rej(new Error('could not reach the web link'))};
+ const slim=chunk.map(r=>({id:r.id,time:r.time,barcode:r.barcode,qty:r.qty,status:r.status}));
+ sc.src=localStorage.qs_url+(localStorage.qs_url.includes('?')?'&':'?')+'action=sync&cb='+cb+'&token='+encodeURIComponent(localStorage.qs_tok)+'&data='+encodeURIComponent(JSON.stringify(slim));
+ document.head.append(sc)})}
 draw();start();
 </script></body></html>
