@@ -136,3 +136,31 @@ function oauth(method, url, params) {
   o.oauth_signature = Utilities.base64Encode(Utilities.computeHmacSha1Signature(base, key));
   return 'OAuth ' + Object.keys(o).map(function (k) { return k + '="' + enc(o[k]) + '"'; }).join(', ');
 }
+
+
+// ---- Quick-scan endpoint: scan.html POSTs here. Deploy > New deployment > Web app (Execute as: Me, Access: Anyone).
+// Set Script property SCAN_TOKEN to any password; enter the same one in scan.html on first sync.
+function doPost(e) {
+  var out = function (o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); };
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(20000);
+    var body = JSON.parse(e.postData.contents);
+    var tok = prop('SCAN_TOKEN');
+    if (!tok || body.token !== tok) return out({ ok: false, error: 'bad token' });
+    var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName('Scans');
+    if (!sh) { sh = ss.insertSheet('Scans'); sh.getRange(1, 1, 1, 5).setValues([['ID', 'Scanned', 'Barcode', 'Qty', 'Status']]).setFontWeight('bold'); sh.setFrozenRows(1); }
+    var have = {};
+    if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().forEach(function (r) { have[r[0]] = 1; });
+    var rows = (body.rows || []).filter(function (r) { return !have[r.id]; })
+      .map(function (r) { return [r.id, r.time, String(r.barcode), r.qty, r.status]; });
+    if (rows.length) {
+      var start = sh.getLastRow() + 1;
+      sh.getRange(start, 3, rows.length, 1).setNumberFormat('@');
+      sh.getRange(start, 1, rows.length, 5).setValues(rows);
+    }
+    return out({ ok: true, added: rows.length, ids: (body.rows || []).map(function (r) { return r.id; }) });
+  } catch (err) {
+    return out({ ok: false, error: String(err) });
+  } finally { try { lock.releaseLock(); } catch (x) {} }
+}

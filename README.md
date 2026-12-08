@@ -21,3 +21,9 @@ Edit the **Config** tab: Field | Type (text/number/select/date) | Options | Defa
 - Box barcodes are EAN/UPC, not set numbers; no free database maps them reliably. UPCitemdb (≈100/day) is tried; unmatched rows say so and you type the set # (printed on the box) in column B.
 - Google "testing" OAuth mode asks you to re-sign-in about weekly.
 - Export to CSV: File > Download > CSV.
+
+## Quick scan page (scan.html) -> Sheet
+1. Apps Script: paste the latest `Code.gs`. Project Settings > Script properties > add `SCAN_TOKEN` = any password.
+2. Deploy > New deployment > type **Web app** > Execute as **Me** > Who has access **Anyone** > Deploy (approve permissions). Copy the URL ending in `/exec`.
+3. In scan.html tap **Sync to Sheet**, paste the URL and token once. Rows land in a **Scans** tab (ID, Scanned, Barcode, Qty, Status). Re-syncing never duplicates.
+After editing Code.gs later: Deploy > Manage deployments > edit > New version.
