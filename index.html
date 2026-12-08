@@ -13,7 +13,7 @@ label{display:block;font-size:13px;color:#555;margin:12px 0 4px}
 input,select,button{width:100%;font-size:16px;padding:12px;border:1px solid #bbb;border-radius:8px;background:#fff}
 button{background:#d01012;color:#fff;border:0;margin-top:8px}button.alt{background:#555}button.ghost{background:#eee;color:#222}
 .row{display:flex;gap:8px}.row>*{flex:1}.hide{display:none!important}
-.seg{display:flex;flex-wrap:wrap;gap:6px}.seg button{width:auto;flex:1 0 40%;margin:0;background:#eee;color:#222}.seg button.on{background:#d01012;color:#fff}
+.seg{display:flex;flex-wrap:wrap;gap:6px}.seg button{width:auto;flex:1 0 40%;margin:0;background:#eee;color:#222}.seg.g{display:grid;grid-template-columns:repeat(var(--c),1fr);gap:6px}.seg.g button{flex:none;width:auto;padding:8px 4px;font-size:14px}.seg button.on{background:#d01012;color:#fff}
 .step{display:flex;gap:8px;align-items:center}.step button{width:64px;margin:0;font-size:24px}.step span{flex:1;text-align:center;font-size:28px;font-weight:700}
 .tog{background:#eee;color:#222}.tog.on{background:#2a9d4a;color:#fff}
 #modal{position:fixed;inset:0;background:#0008;display:flex;align-items:flex-end;justify-content:center;z-index:10}
@@ -100,7 +100,7 @@ function openModal(bc,set){
   if(f.type==='number'){val=+v0||1;body.className='step';
    body.innerHTML='<button class="ghost">−</button><span>'+val+'</span><button class="ghost">+</button>';
    const[b1,sp,b2]=body.children;b1.onclick=()=>{val=Math.max(0,val-1);sp.textContent=val};b2.onclick=()=>{val++;sp.textContent=val}}
-  else if(f.type==='select'&&f.opts.length<=6){body.className='seg';f.opts.forEach(o=>{const b=document.createElement('button');b.textContent=o;
+  else if(f.type==='select'&&f.opts.length<=12){const n=f.opts.length;body.className='seg g';body.style.setProperty('--c',n<=4?n:(n%3===0||n<=6)?3:4);f.opts.forEach(o=>{const b=document.createElement('button');b.textContent=o;
    if(o===val)b.classList.add('on');b.onclick=()=>{val=o;[...body.children].forEach(x=>x.classList.toggle('on',x===b))};body.append(b)})}
   else if(f.type==='select'){const s=document.createElement('select');f.opts.forEach(o=>s.add(new Option(o)));s.value=val;s.onchange=()=>val=s.value;body.append(s)}
   else if(f.type==='toggle'){const b=document.createElement('button');const set=()=>{b.textContent=val==='Yes'?'Yes ✔':'No';b.className='tog'+(val==='Yes'?' on':'')};

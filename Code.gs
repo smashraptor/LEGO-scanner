@@ -23,6 +23,7 @@ function onOpen() {
     .addItem('Set up (tabs + trigger)', 'setup')
     .addItem('Enrich now', 'enrich')
     .addItem('Re-price all', 'repriceAll')
+    .addItem('Import set catalog (free)', 'importCatalog')
     .addToUi();
 }
 
@@ -138,29 +139,83 @@ function oauth(method, url, params) {
 }
 
 
-// ---- Quick-scan endpoint: scan.html POSTs here. Deploy > New deployment > Web app (Execute as: Me, Access: Anyone).
-// Set Script property SCAN_TOKEN to any password; enter the same one in scan.html on first sync.
-function doPost(e) {
-  var out = function (o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); };
-  var lock = LockService.getScriptLock();
+// ---- Quick-scan endpoint: scan.html calls this link. Deploy > Web app (Execute as: Me, Access: Anyone).
+function doGet(e) {
+  var p = (e && e.parameter) || {};
+  if (p.action !== 'sync' && p.action !== 'config') return ContentService.createTextOutput('LEGO scan endpoint OK (doPost ready)');
+  var cb = /^[A-Za-z0-9_]+$/.test(p.cb || '') ? p.cb : 'cb', res;
   try {
-    lock.waitLock(20000);
-    var body = JSON.parse(e.postData.contents);
     var tok = prop('SCAN_TOKEN');
-    if (!tok || body.token !== tok) return out({ ok: false, error: 'bad token' });
+    if (!tok || p.token !== tok) res = { ok: false, error: 'bad token' };
+    else if (p.action === 'config') res = { ok: true, fields: configFields_() };
+    else res = handleSync_(JSON.parse(p.data), p.token);
+  } catch (err) { res = { ok: false, error: String(err) }; }
+  return ContentService.createTextOutput(cb + '(' + JSON.stringify(res) + ');').setMimeType(ContentService.MimeType.JAVASCRIPT);
+}
+function doPost(e) {
+  var res;
+  try { var b = JSON.parse(e.postData.contents); res = handleSync_(b.rows, b.token); } catch (err) { res = { ok: false, error: String(err) }; }
+  return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
+}
+function configFields_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName(CFG);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues().filter(function (r) { return r[0] !== ''; }).map(function (r) {
+    return { name: String(r[0]).trim(), type: String(r[1] || 'text').trim().toLowerCase(),
+      opts: String(r[2] || '').split(',').map(function (x) { return x.trim(); }).filter(String), def: String(r[3] === undefined ? '' : r[3]).trim() };
+  });
+}
+// Scans tab: ID | Scanned | Barcode | <one column per Config field>. Duplicates skipped by ID, or by same Scanned-second + Barcode.
+function handleSync_(rowsIn, token) {
+  var tok = prop('SCAN_TOKEN');
+  if (!tok || token !== tok) return { ok: false, error: 'bad token' };
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    rowsIn = rowsIn || [];
     var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName('Scans');
-    if (!sh) { sh = ss.insertSheet('Scans'); sh.getRange(1, 1, 1, 5).setValues([['ID', 'Scanned', 'Barcode', 'Qty', 'Status']]).setFontWeight('bold'); sh.setFrozenRows(1); }
-    var have = {};
-    if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().forEach(function (r) { have[r[0]] = 1; });
-    var rows = (body.rows || []).filter(function (r) { return !have[r.id]; })
-      .map(function (r) { return [r.id, r.time, String(r.barcode), r.qty, r.status]; });
-    if (rows.length) {
+    if (!sh) { sh = ss.insertSheet('Scans'); sh.getRange(1, 1, 1, 3).setValues([['ID', 'Scanned', 'Barcode']]).setFontWeight('bold'); sh.setFrozenRows(1); }
+    var heads = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+    var want = configFields_().map(function (f) { return f.name; });
+    rowsIn.forEach(function (r) { Object.keys(r.f || {}).forEach(function (k) { if (want.indexOf(k) < 0) want.push(k); }); });
+    var add = want.filter(function (n) { return heads.indexOf(n) < 0; });
+    if (add.length) { sh.getRange(1, heads.length + 1, 1, add.length).setValues([add]).setFontWeight('bold'); heads = heads.concat(add); }
+    var haveId = {}, haveKey = {};
+    if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 3).getDisplayValues().forEach(function (r) { haveId[r[0]] = 1; haveKey[r[1] + '|' + r[2]] = 1; });
+    var out = [], skipped = 0;
+    rowsIn.forEach(function (r) {
+      var key = r.time + '|' + r.barcode;
+      if (haveId[r.id] || haveKey[key]) { skipped++; return; }
+      haveId[r.id] = 1; haveKey[key] = 1;
+      out.push(heads.map(function (h) {
+        if (h === 'ID') return r.id; if (h === 'Scanned') return r.time; if (h === 'Barcode') return String(r.barcode);
+        return r.f && r.f[h] !== undefined ? r.f[h] : '';
+      }));
+    });
+    if (out.length) {
       var start = sh.getLastRow() + 1;
-      sh.getRange(start, 3, rows.length, 1).setNumberFormat('@');
-      sh.getRange(start, 1, rows.length, 5).setValues(rows);
+      sh.getRange(start, 1, out.length, 3).setNumberFormat('@');
+      sh.getRange(start, 1, out.length, heads.length).setValues(out);
     }
-    return out({ ok: true, added: rows.length, ids: (body.rows || []).map(function (r) { return r.id; }) });
-  } catch (err) {
-    return out({ ok: false, error: String(err) });
-  } finally { try { lock.releaseLock(); } catch (x) {} }
+    return { ok: true, added: out.length, skipped: skipped, ids: rowsIn.map(function (r) { return r.id; }) };
+  } finally { lock.releaseLock(); }
+}
+
+// ---- Free LEGO set catalog (no prices): Rebrickable's public CSV downloads -> "Catalog" tab. LEGO menu > Import set catalog.
+function importCatalog() {
+  var sets = csv_('https://cdn.rebrickable.com/media/downloads/sets.csv.gz');       // set_num,name,year,theme_id,num_parts,img_url
+  var themes = csv_('https://cdn.rebrickable.com/media/downloads/themes.csv.gz');   // id,name,parent_id
+  var tn = {}; themes.slice(1).forEach(function (r) { tn[r[0]] = r[1]; });
+  var out = sets.slice(1).filter(function (r) { return r[0]; }).map(function (r) { return [r[0], r[1], +r[2], tn[r[3]] || '', +r[4], r[5]]; });
+  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName('Catalog') || ss.insertSheet('Catalog');
+  sh.clear();
+  sh.getRange(1, 1, 1, 6).setValues([['Set #', 'Name', 'Year', 'Theme', 'Pieces', 'Image']]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+  sh.getRange(2, 1, out.length, 1).setNumberFormat('@');
+  for (var i = 0; i < out.length; i += 5000) sh.getRange(2 + i, 1, Math.min(5000, out.length - i), 6).setValues(out.slice(i, i + 5000));
+  SpreadsheetApp.getUi().alert('Imported ' + out.length + ' sets into the Catalog tab.');
+}
+function csv_(url) {
+  var blob = UrlFetchApp.fetch(url).getBlob().setContentType('application/x-gzip');
+  return Utilities.parseCsv(Utilities.ungzip(blob).getDataAsString());
 }
